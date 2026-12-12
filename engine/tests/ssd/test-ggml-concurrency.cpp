@@ -628,6 +628,95 @@ bool test_cpu_multithread_cancel_and_reuse() {
     return ok;
 }
 
+bool test_cpu_ssm_conv_strided_q8_neg128_and_argsort_ties() {
+    bool ok = true;
+
+    // 1. Strided 4-tap SSM_CONV (5-float filter stride across 4 threads must ignore row padding).
+    {
+        ggml_init_params params{ 4 * 1024 * 1024, nullptr, false };
+        ggml_context * ctx = ggml_init(params);
+        ggml_tensor * s0 = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, 4, 4, 1);
+        float * d0 = static_cast<float *>(s0->data);
+        for (int i = 0; i < 16; ++i) { d0[i] = 1.0f; }
+
+        ggml_tensor * c_raw = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 5, 4);
+        float * dc = static_cast<float *>(c_raw->data);
+        for (int r = 0; r < 4; ++r) {
+            for (int k = 0; k < 4; ++k) { dc[r * 5 + k] = float(r + 1); }
+            dc[r * 5 + 4] = 99.0f;
+        }
+        ggml_tensor * c_view = ggml_view_2d(ctx, c_raw, 4, 4, 5 * sizeof(float), 0);
+        ggml_tensor * dst = ggml_ssm_conv(ctx, s0, c_view);
+        ggml_cgraph * gf = ggml_new_graph(ctx);
+        ggml_build_forward_expand(gf, dst);
+        ggml_graph_compute_with_ctx(ctx, gf, 4);
+
+        const float * out = static_cast<const float *>(dst->data);
+        const float expected[4] = { 4.0f, 8.0f, 12.0f, 16.0f };
+        for (int i = 0; i < 4; ++i) {
+            ok = require(out[i] == expected[i], "strided 4-tap SSM_CONV matches expected row sum") && ok;
+        }
+        ggml_free(ctx);
+    }
+
+    // 2. Q8_0 -128 weight row sign consistency across 1..4 columns (no int8 negation overflow).
+    struct local_q8_0 {
+        uint16_t d;
+        int8_t   qs[32];
+    };
+    for (int ncol = 1; ncol <= 4; ++ncol) {
+        ggml_init_params params{ 4 * 1024 * 1024, nullptr, false };
+        ggml_context * ctx = ggml_init(params);
+        ggml_tensor * w = ggml_new_tensor_2d(ctx, GGML_TYPE_Q8_0, 32, 5);
+        auto * wb = static_cast<local_q8_0 *>(w->data);
+        for (int r = 0; r < 5; ++r) {
+            wb[r].d = 0x3C00; // fp16 1.0
+            std::memset(wb[r].qs, 0, sizeof(wb[r].qs));
+            wb[r].qs[0] = -128;
+        }
+        ggml_tensor * x = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 32, ncol);
+        float * xd = static_cast<float *>(x->data);
+        std::memset(xd, 0, sizeof(float) * 32 * ncol);
+        for (int c = 0; c < ncol; ++c) { xd[c * 32] = -1.0f; }
+
+        ggml_tensor * dst = ggml_mul_mat(ctx, w, x);
+        ggml_cgraph * gf = ggml_new_graph(ctx);
+        ggml_build_forward_expand(gf, dst);
+        ggml_graph_compute_with_ctx(ctx, gf, 4);
+
+        const float * out = static_cast<const float *>(dst->data);
+        for (int i = 0; i < 5 * ncol; ++i) {
+            ok = require(std::fabs(out[i] - 128.0f) < 1e-2f, "Q8_0 -128 weight dotted with -1 equals +128") && ok;
+        }
+        ggml_free(ctx);
+    }
+
+    // 3. Tied ARGSORT at selection boundary matches std::sort bit-for-bit.
+    {
+        ggml_init_params params{ 4 * 1024 * 1024, nullptr, false };
+        ggml_context * ctx = ggml_init(params);
+        ggml_tensor * a = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, 32);
+        float * ad = static_cast<float *>(a->data);
+        for (int i = 0; i < 32; ++i) { ad[i] = (i == 7) ? 1.0f : 0.5f; }
+
+        ggml_tensor * dst = ggml_argsort(ctx, a, GGML_SORT_ORDER_DESC);
+        ggml_cgraph * gf = ggml_new_graph(ctx);
+        ggml_build_forward_expand(gf, dst);
+        ggml_graph_compute_with_ctx(ctx, gf, 1);
+
+        std::vector<int32_t> ref(32);
+        for (int i = 0; i < 32; ++i) { ref[i] = i; }
+        std::sort(ref.begin(), ref.end(), [&](int32_t i, int32_t j) { return ad[i] > ad[j]; });
+
+        const int32_t * out = static_cast<const int32_t *>(dst->data);
+        ok = require(std::memcmp(out, ref.data(), 32 * sizeof(int32_t)) == 0,
+            "ARGSORT preserves std::sort tie ordering at selection boundary") && ok;
+        ggml_free(ctx);
+    }
+
+    return ok;
+}
+
 } // namespace
 
 int main() {
@@ -646,6 +735,10 @@ int main() {
     const bool ok_ranges = test_metal_mem_ranges_half_open();
     std::printf("  metal_mem_ranges_half_open: %s\n", ok_ranges ? "OK" : "FAIL");
     ok = ok && ok_ranges;
+
+    const bool ok_ops = test_cpu_ssm_conv_strided_q8_neg128_and_argsort_ties();
+    std::printf("  cpu_ssm_conv_strided_q8_neg128_and_argsort_ties: %s\n", ok_ops ? "OK" : "FAIL");
+    ok = ok && ok_ops;
 
     std::printf("ggml_concurrency: %s\n", ok ? "PASS" : "FAIL");
     return ok ? 0 : 1;

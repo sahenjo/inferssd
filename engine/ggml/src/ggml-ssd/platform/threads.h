@@ -83,4 +83,7 @@ inline void cpu_relax() noexcept {
 #endif
 }
 
+// Cooperative yield for bounded-spin barrier backoff when a peer is preempted.
+void cpu_yield() noexcept;
+
 } } // namespace ssd::platform

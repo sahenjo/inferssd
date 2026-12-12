@@ -136,6 +136,10 @@ void wake_all(const std::atomic<uint32_t> & word) noexcept {
     syscall(SYS_futex, &word, FUTEX_WAKE_PRIVATE, INT_MAX, nullptr, nullptr, 0);
 }
 
+void cpu_yield() noexcept {
+    sched_yield();
+}
+
 #elif defined(__APPLE__)
 
 static int sysctl_int(const char * name) {
@@ -213,6 +217,10 @@ void wake_all(const std::atomic<uint32_t> & word) noexcept {
         os_sync_wake_by_address_all(const_cast<std::atomic<uint32_t> *>(&word), sizeof(uint32_t),
                                     OS_SYNC_WAKE_BY_ADDRESS_NONE);
     }
+}
+
+void cpu_yield() noexcept {
+    sched_yield();
 }
 
 #elif defined(_WIN32)
@@ -485,6 +493,10 @@ void wait_on(const std::atomic<uint32_t> & word, uint32_t expected) noexcept {
 
 void wake_all(const std::atomic<uint32_t> & word) noexcept {
     WakeByAddressAll(const_cast<std::atomic<uint32_t> *>(&word));
+}
+
+void cpu_yield() noexcept {
+    SwitchToThread();
 }
 
 #endif

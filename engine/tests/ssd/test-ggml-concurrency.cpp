@@ -628,6 +628,32 @@ bool test_cpu_multithread_cancel_and_reuse() {
     return ok;
 }
 
+// A worker excluded from a narrower graph can still be leaving the previous graph.
+bool test_cpu_alternating_pool_widths() {
+    ggml_context * ctx = ggml_init({ 4 * 1024 * 1024, nullptr, false });
+    ggml_tensor * input = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 256, 128);
+    ggml_set_f32(input, 1.0f);
+    ggml_tensor * sum = ggml_add(ctx, input, input);
+    ggml_cgraph * graph = ggml_new_graph(ctx);
+    ggml_build_forward_expand(graph, sum);
+
+    ggml_threadpool_params params = ggml_threadpool_params_default(8);
+    ggml_threadpool * pool = ggml_threadpool_new(&params);
+    ggml_cplan wide = ggml_graph_plan(graph, 8, pool);
+    ggml_cplan narrow = ggml_graph_plan(graph, 2, pool);
+    std::vector<uint8_t> work(std::max(wide.work_size, narrow.work_size));
+    wide.work_data = narrow.work_data = work.data();
+    bool ok = require(wide.n_threads == 8 && narrow.n_threads == 2, "expected distinct multithreaded plans");
+    for (int i = 0; ok && i < 512; ++i) {
+        ggml_cplan & plan = i % 2 == 0 ? wide : narrow;
+        ok = require(ggml_graph_compute(graph, &plan) == GGML_STATUS_SUCCESS &&
+                     ggml_get_f32_1d(sum, 0) == 2.0f, "alternating pool widths completes each addition");
+    }
+    ggml_threadpool_free(pool);
+    ggml_free(ctx);
+    return ok;
+}
+
 bool test_cpu_ssm_conv_strided_q8_neg128_and_argsort_ties() {
     bool ok = true;
 
@@ -735,6 +761,8 @@ int main() {
     const bool ok_ranges = test_metal_mem_ranges_half_open();
     std::printf("  metal_mem_ranges_half_open: %s\n", ok_ranges ? "OK" : "FAIL");
     ok = ok && ok_ranges;
+
+    ok = test_cpu_alternating_pool_widths() && ok;
 
     const bool ok_ops = test_cpu_ssm_conv_strided_q8_neg128_and_argsort_ties();
     std::printf("  cpu_ssm_conv_strided_q8_neg128_and_argsort_ties: %s\n", ok_ops ? "OK" : "FAIL");

@@ -659,8 +659,8 @@ void ggml_barrier(struct ggml_threadpool * tp) {
         // last thread
         atomic_store_explicit(&tp->n_barrier, 0, memory_order_relaxed);
 
-        // publish completion by toggling the 0/1 generation bit (defined wraparound, MSVC-safe)
-        atomic_store_explicit(&tp->n_barrier_passed, n_passed ^ 1, memory_order_release);
+        // Workers left out of a smaller graph can still be leaving the previous barrier.
+        atomic_store_explicit(&tp->n_barrier_passed, n_passed == INT_MAX ? 0 : n_passed + 1, memory_order_release);
         return;
     }
 

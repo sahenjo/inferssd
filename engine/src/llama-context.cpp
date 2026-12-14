@@ -56,7 +56,8 @@ llama_context::llama_context(
         const llama_model & model,
               llama_context_params params) :
     model(model),
-    ssd_runtime(params.ssd_options ? std::make_unique<llama_ssd_context>(*params.ssd_options) : nullptr),
+    ssd_runtime(params.ssd_options ? std::make_unique<llama_ssd_context>(
+            *params.ssd_options, model.mtp_override, model.hparams.n_layer) : nullptr),
     cvec(std::make_unique<llama_adapter_cvec>()),
     loras(std::make_unique<llama_adapter_loras>()),
     balloc(std::make_unique<llama_batch_allocr>(model.hparams.n_pos_per_embd())) {

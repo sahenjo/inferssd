@@ -555,11 +555,8 @@ static bool common_params_parse_ex(int argc, char ** argv, common_params_context
     // head's file one of its files as below
     if (!params.ssd_model_facts.empty()) {
         const bool mtp = params.speculative.type == COMMON_SPECULATIVE_TYPE_DRAFT_MTP;
-        std::vector<std::string> shards = params.model.shards;
-        if (mtp && !params.speculative.draft.mparams.path.empty()) {
-            shards.push_back(params.speculative.draft.mparams.path);
-        }
-        exit(common_ssd_print_model_facts(params.ssd_model_facts, shards, mtp) ? 0 : 1);
+        exit(common_ssd_print_model_facts(params.ssd_model_facts, params.model.shards, mtp,
+                params.speculative.draft.mparams.path) ? 0 : 1);
     }
 
     // TODO: Remove later

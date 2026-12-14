@@ -927,7 +927,8 @@ struct llama_context_params   common_context_params_to_llama(const common_params
 struct ggml_threadpool_params ggml_threadpool_params_from_cpu_params(const common_cpu_params & params);
 
 // loads the model from PATHS: the model, then its extra shards (common_params_model::get_paths)
-struct llama_model * common_model_load(const std::vector<std::string> & paths, const struct llama_model_params & mparams);
+struct llama_model * common_model_load(const std::vector<std::string> & paths, const struct llama_model_params & mparams,
+        const std::string & mtp_path = {});
 
 // clear LoRA adapters from context, then apply new list of adapters
 void common_set_adapter_lora(struct llama_context * ctx, std::vector<common_adapter_lora_info> & lora);

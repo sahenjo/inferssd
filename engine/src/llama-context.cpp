@@ -980,8 +980,11 @@ llama_context::llama_context(
                 (host_state.value.configured ? !host_state.value.unified : has_discrete_gpu);
         }
 
+        // Experimental opt-out skips only background PLE warming. Demand reads remain active.
+        const char * disable_ple_warmer_env = std::getenv("INFERSSD_EXPERIMENTAL_DISABLE_PLE_WARMER");
+        const bool disable_ple_warmer = disable_ple_warmer_env && std::strcmp(disable_ple_warmer_env, "1") == 0;
         // Skip in --ssd-decode-probe so background NVMe preads never contend with early 1-row probes.
-        if (!model.ple_regions().empty() && ssd_runtime && ssd_runtime->host && !ssd_runtime->probe_mode) {
+        if (!model.ple_regions().empty() && ssd_runtime && ssd_runtime->host && !ssd_runtime->probe_mode && !disable_ple_warmer) {
             std::vector<ssd::ple_warmer_region> regions;
             regions.reserve(model.ple_regions().size());
             for (const auto & reg : model.ple_regions()) {
